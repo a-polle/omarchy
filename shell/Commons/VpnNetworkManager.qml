@@ -167,7 +167,7 @@ Scope {
 
   Process {
     id: reader
-    command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"]
+    command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE,DEVICE", "connection", "show"]
     environment: ({ LC_ALL: "C" })
     stdout: StdioCollector {
       waitForEnd: true

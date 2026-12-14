@@ -28,7 +28,7 @@ function splitTerse(line) {
   return fields
 }
 
-// Reads `nmcli -t -f NAME,UUID,TYPE,STATE connection show` and keeps the VPN
+// Reads `nmcli -t -f NAME,UUID,TYPE,STATE,DEVICE connection show` and keeps the VPN
 // and WireGuard profiles. STATE is empty for a profile that is not active.
 function parseVpnConnections(raw) {
   var lines = String(raw || "").split(/\r?\n/)
@@ -37,7 +37,14 @@ function parseVpnConnections(raw) {
   for (var i = 0; i < lines.length; i++) {
     if (!lines[i]) continue
     var fields = splitTerse(lines[i])
-    if (fields.length < 4 || !vpnTypes[fields[2]] || !isUuid(fields[1])) continue
+    if (fields.length < 4 || !isUuid(fields[1])) continue
+    // Standalone OpenConnect can opt in with --interface=openconnect0.
+    // Match the device, not a profile label. Only its owner can toggle it.
+    if (fields[2] === "tun" && fields[3] === "activated" && fields[4] === "openconnect0") {
+      connections.push({ id: fields[1], provider: provider, name: "OpenConnect", type: "tun", state: fields[3], listed: false })
+      continue
+    }
+    if (!vpnTypes[fields[2]]) continue
     connections.push({ id: fields[1], provider: provider, name: fields[0], type: fields[2], state: fields[3] })
   }
   return connections

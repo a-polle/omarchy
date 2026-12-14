@@ -345,6 +345,17 @@ const vpn = requireFromRoot('shell/Commons/NetworkVpnModel.js')
 const mesh = tailscale.parseStatus(tailscaleStatus('Running'))
 const routed = tailscale.parseStatus(tailscaleStatus('Running', exitPeer))
 assertDeepEqual(vpn.mergeConnections([[{ id: 'b', name: 'Work' }], [{ id: 'a', name: 'Home' }], null]).map((c) => c.name), ['Home', 'Work'], 'network vpn lists every provider\'s VPNs in name order')
+const standalone = nm.parseVpnConnections([
+  'External:ae57342c-b0a6-4b25-b6a3-514f9ec50438:tun:activated:openconnect0',
+  'openconnect0:1f0e2d3c-4b5a-4c6d-8e7f-0a1b2c3d4e5f:tun:activated:tun0',
+  'Mesh:6a1c0c2e-5f0e-4d8a-9d55-3c1f7d1c1a01:tun:activated:tailscale0'
+].join('\n'))
+assertDeepEqual(vpn.activeVpnNames(standalone), ['OpenConnect'], 'only the dedicated OpenConnect device lights the lock')
+assert(standalone.length === 1 && standalone[0].listed === false, 'externally managed tunnel has no connect button')
+for (const state of ['', 'activating', 'deactivating']) {
+  assertDeepEqual(nm.parseVpnConnections('External:ae57342c-b0a6-4b25-b6a3-514f9ec50438:tun:' + state + ':openconnect0'), [], 'ignore inactive OpenConnect tunnels')
+}
+
 assertDeepEqual(vpn.activeVpnNames(nm.parseVpnConnections('A:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d:vpn:activating\nB:1f0e2d3c-4b5a-4c6d-8e7f-0a1b2c3d4e5f:vpn:activated\n')), ['B'], 'network vpn counts a profile as up only once it is activated')
 assertDeepEqual(vpn.activeVpnNames([mesh]), [], 'network vpn does not lock the icon for a Tailscale that only reaches the tailnet')
 assertDeepEqual(vpn.activeVpnNames([routed]), ['Tailscale'], 'network vpn locks the icon while Tailscale routes through an exit node')
