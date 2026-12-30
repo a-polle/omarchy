@@ -21,7 +21,7 @@ case "${1:-}" in
 esac
 
 print_status() {
-  local device nm state ssid signal freq
+  local device line state="" ssid="" signal freq
 
   device=$(ip route get "$internet_probe" 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
 
@@ -35,14 +35,18 @@ print_status() {
     return
   fi
 
-  nm=$(nmcli -t -f GENERAL.STATE,GENERAL.CONNECTION dev show "$device" 2>/dev/null)
-  state=$(awk 'sub(/^GENERAL\.STATE:/, "") { print; exit }' <<<"$nm")
+  while IFS= read -r line; do
+    case "$line" in
+      GENERAL.STATE:*) state=${line#*:} ;;
+      GENERAL.CONNECTION:*) ssid=${line#*:} ;;
+    esac
+  done < <(nmcli -t -f GENERAL.STATE,GENERAL.CONNECTION dev show "$device" 2>/dev/null)
+
   if [[ $state != 100* ]]; then
     printf 'disconnected\t\t\t\n'
     return
   fi
 
-  ssid=$(awk 'sub(/^GENERAL\.CONNECTION:/, "") { print; exit }' <<<"$nm")
   signal=$(nmcli -t -f IN-USE,SIGNAL dev wifi list ifname "$device" --rescan no 2>/dev/null | awk -F: '$1 == "*" { print $2; exit }')
   freq=$(iw dev "$device" link 2>/dev/null | awk '$1 == "freq:" { print $2; exit }')
 
@@ -75,11 +79,11 @@ print_ping_samples() {
 
   if [[ -n $router_pid ]]; then
     wait "$router_pid"
-    printf 'router_ping_ms\t%s\n' "$(cat "$router_file")"
+    printf 'router_ping_ms\t%s\n' "$(<"$router_file")"
   fi
 
   wait "$internet_pid"
-  printf 'internet_ping_ms\t%s\n' "$(cat "$internet_file")"
+  printf 'internet_ping_ms\t%s\n' "$(<"$internet_file")"
   rm -rf "$tmpdir"
 }
 
@@ -104,16 +108,17 @@ print_portal_iface() {
 }
 
 print_verbose() {
-  local route_json iface gw src prefix link v6_iface
+  local -a route
+  local iface gw src prefix link v6_iface
 
-  route_json=$(ip -j route get "$internet_probe" 2>/dev/null)
-  iface=$(jq -r '.[0].dev // ""' <<<"$route_json" 2>/dev/null)
+  mapfile -t route < <(ip -j route get "$internet_probe" 2>/dev/null |
+    jq -r '.[0] | (.dev // ""), (.gateway // ""), (.prefsrc // "")' 2>/dev/null)
+  iface=${route[0]}
+  gw=${route[1]}
+  src=${route[2]}
   v6_iface=$(ip -6 -j route get 2606:4700:4700::1111 2>/dev/null | jq -r '.[0].dev // ""' 2>/dev/null)
   print_portal_iface "$iface" "$v6_iface"
   [[ -n $iface ]] || return 0
-
-  gw=$(jq -r '.[0].gateway // ""' <<<"$route_json" 2>/dev/null)
-  src=$(jq -r '.[0].prefsrc // ""' <<<"$route_json" 2>/dev/null)
 
   prefix=$(ip -j addr show "$iface" 2>/dev/null | jq -r --arg src "$src" '
     first(.[0].addr_info[]? | select(.family == "inet" and ($src == "" or .local == $src)) | .prefixlen) // ""
@@ -125,10 +130,10 @@ print_verbose() {
   printf 'gateway\t%s\n' "$gw"
 
   if [[ -r $net_class/$iface/statistics/rx_bytes ]]; then
-    printf 'rx_bytes\t%s\n' "$(cat "$net_class/$iface/statistics/rx_bytes")"
+    printf 'rx_bytes\t%s\n' "$(<"$net_class/$iface/statistics/rx_bytes")"
   fi
   if [[ -r $net_class/$iface/statistics/tx_bytes ]]; then
-    printf 'tx_bytes\t%s\n' "$(cat "$net_class/$iface/statistics/tx_bytes")"
+    printf 'tx_bytes\t%s\n' "$(<"$net_class/$iface/statistics/tx_bytes")"
   fi
 
   if [[ -d $net_class/$iface/wireless ]]; then
@@ -138,16 +143,21 @@ print_verbose() {
       link=$(iw dev "$iface" link 2>/dev/null)
 
       if [[ -n $link ]]; then
-        printf 'ssid\t%s\n' "$(awk 'sub(/^[[:space:]]*SSID: /, "") { print; exit }' <<<"$link")"
-        printf 'signal_dbm\t%s\n' "$(awk '$1 == "signal:" { print $2; exit }' <<<"$link")"
-        printf 'freq\t%s\n' "$(awk '$1 == "freq:" { print $2; exit }' <<<"$link")"
-        printf 'bitrate\t%s\n' "$(awk '$1 == "tx" && $2 == "bitrate:" { print $3, $4; exit }' <<<"$link")"
+        awk '
+          sub(/^[[:space:]]*SSID: /, "") { if (!got_ssid++) ssid = $0; next }
+          $1 == "signal:" && !got_signal++ { signal = $2 }
+          $1 == "freq:" && !got_freq++ { freq = $2 }
+          $1 == "tx" && $2 == "bitrate:" && !got_rate++ { rate = $3 " " $4 }
+          END {
+            printf "ssid\t%s\nsignal_dbm\t%s\nfreq\t%s\nbitrate\t%s\n", ssid, signal, freq, rate
+          }
+        ' <<<"$link"
       fi
     fi
   else
     printf 'type\tethernet\n'
-    [[ -r $net_class/$iface/speed ]] && printf 'speed\t%s\n' "$(cat "$net_class/$iface/speed")"
-    [[ -r $net_class/$iface/duplex ]] && printf 'duplex\t%s\n' "$(cat "$net_class/$iface/duplex")"
+    [[ -r $net_class/$iface/speed ]] && printf 'speed\t%s\n' "$(<"$net_class/$iface/speed")"
+    [[ -r $net_class/$iface/duplex ]] && printf 'duplex\t%s\n' "$(<"$net_class/$iface/duplex")"
   fi
 
   print_ping_samples "$gw"
